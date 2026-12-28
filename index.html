@@ -8,43 +8,31 @@
   <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
   <style>
     body { margin: 0; padding: 10px; text-align: center; background: #E8F5E9; font-family: Tahoma, sans-serif; }
-    button { padding: 9px 16px; border: 0; border-radius: 8px; background: #2E7D32; color: #fff; font-size: 15px; }
-    canvas { width: 100%; max-width: 280px; border-radius: 12px; margin-top: 8px; }
+    button, .pick { display: inline-block; margin: 4px; padding: 9px 14px; border: 0; border-radius: 8px; background: #2E7D32; color: #fff; font-size: 14px; cursor: pointer; }
+    canvas, img { width: 100%; max-width: 280px; border-radius: 12px; margin-top: 8px; }
     #result { margin-top: 8px; font-weight: bold; color: #1B5E20; }
+    input[type="file"] { display: none; }
   </style>
 </head>
 <body>
   <button type="button" onclick="startCam()">تشغيل الكاميرا</button>
+  <label class="pick" for="photoInput">اختيار صورة</label>
+  <input id="photoInput" type="file" accept="image/*" onchange="scanFile(event)" />
   <div id="camBox"></div>
   <div id="result"></div>
 
   <script>
     const modelUrl = "https://teachablemachine.withgoogle.com/models/QfSR1_7DP/";
-    let net, cam, total;
+    let net, cam, total, loopId;
 
-    async function startCam() {
-      net = await tmImage.load(modelUrl + "model.json", modelUrl + "metadata.json");
-      total = net.getTotalClasses();
-
-      cam = new tmImage.Webcam(240, 240, false);
-      await cam.setup({ facingMode: "environment" });
-      await cam.play();
-
-      const box = document.getElementById("camBox");
-      box.innerHTML = "";
-      box.appendChild(cam.canvas);
-
-      requestAnimationFrame(loop);
+    async function loadNet() {
+      if (!net) {
+        net = await tmImage.load(modelUrl + "model.json", modelUrl + "metadata.json");
+        total = net.getTotalClasses();
+      }
     }
 
-    async function loop() {
-      cam.update();
-      await scan();
-      requestAnimationFrame(loop);
-    }
-
-    async function scan() {
-      const list = await net.predict(cam.canvas);
+    function sendResult(list) {
       let top = list[0];
       for (let i = 1; i < total; i++) {
         if (list[i].probability > top.probability) top = list[i];
@@ -53,9 +41,59 @@
       document.getElementById("result").innerText =
         top.className + " " + Math.round(top.probability * 100) + "%";
 
-      if (window.AppInventor && top.probability >= 0.7) {
+      if (window.AppInventor && top.probability >= 0.5) {
         window.AppInventor.setWebViewString(top.className.trim().toUpperCase());
       }
+    }
+
+    async function startCam() {
+      try {
+        if (loopId) cancelAnimationFrame(loopId);
+        await loadNet();
+
+        cam = new tmImage.Webcam(240, 240, false);
+        await cam.setup({ facingMode: "environment" });
+        await cam.play();
+
+        const box = document.getElementById("camBox");
+        box.innerHTML = "";
+        box.appendChild(cam.canvas);
+
+        loopId = requestAnimationFrame(loop);
+      } catch (e) {
+        document.getElementById("result").innerText = "الكاميرا المباشرة محجوبة، اضغط اختيار صورة";
+      }
+    }
+
+    async function loop() {
+      if (!cam) return;
+      cam.update();
+      const list = await net.predict(cam.canvas);
+      sendResult(list);
+      loopId = requestAnimationFrame(loop);
+    }
+
+    async function scanFile(ev) {
+      const file = ev.target.files && ev.target.files[0];
+      if (!file) return;
+
+      if (loopId) cancelAnimationFrame(loopId);
+      if (cam && cam.stop) cam.stop();
+
+      await loadNet();
+      document.getElementById("result").innerText = "جاري الفحص...";
+
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = async () => {
+        const box = document.getElementById("camBox");
+        box.innerHTML = "";
+        box.appendChild(img);
+        const list = await net.predict(img);
+        sendResult(list);
+        URL.revokeObjectURL(url);
+      };
+      img.src = url;
     }
   </script>
 </body>
